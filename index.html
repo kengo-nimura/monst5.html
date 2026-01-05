@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>反射線シミュレーター Final</title>
+    <style>
+        body { margin: 0; background: #111; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; }
+        #controls { position: absolute; top: 10px; left: 10px; z-index: 100; background: rgba(0,0,0,0.85); padding: 15px; border-radius: 10px; display: flex; flex-direction: column; gap: 12px; border: 1px solid #555; width: 220px; }
+        .row { display: flex; align-items: center; gap: 10px; color: white; font-size: 14px; }
+        canvas { display: block; touch-action: none; background: #222; }
+        label, .btn { color: white; cursor: pointer; border: 1px solid #fff; padding: 8px; border-radius: 5px; font-size: 14px; background: #333; text-align: center; font-weight: bold; }
+        input[type="range"] { flex: 1; }
+        input[type="file"] { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="controls">
+    <label for="imgInput">📷 スクショを読み込む</label>
+    <input type="file" id="imgInput" accept="image/*">
+    <div class="row">
+        <span>反射:</span>
+        <input type="range" id="reflectRange" min="1" max="25" value="10">
+        <span id="reflectVal" style="width: 20px;">10</span>
+    </div>
+    <div class="btn" onclick="location.reload()">🔄 画面をリセット</div>
+</div>
+<canvas id="canvas"></canvas>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const reflectRange = document.getElementById("reflectRange");
+const reflectVal = document.getElementById("reflectVal");
+const imgInput = document.getElementById("imgInput");
+
+let img = null;
+let start = { x: 0, y: 0 }; 
+let target = { x: 0, y: 0 }; 
+let maxReflections = 10;
+let isDraggingStart = false; 
+let isDraggingAngle = false; 
+
+// 上下マージンの設定
+const MARGIN_TOP = 0.11;
+const MARGIN_BOTTOM = 0.22;
+
+// 画像読み込み処理（強化版）
+imgInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+        const newImg = new Image();
+        newImg.onload = () => {
+            img = newImg;
+            initPositions();
+            draw();
+        };
+        newImg.onerror = () => alert("画像の読み込みに失敗しました");
+        newImg.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+});
+
+function initPositions() {
+    const scale = window.innerHeight / img.height;
+    canvas.width = img.width * scale;
+    canvas.height = window.innerHeight;
+    
+    // 初期位置をプレイエリアの中央付近に
+    start.x = canvas.width / 2;
+    start.y = canvas.height * 0.7;
+    target.x = start.x;
+    target.y = start.y - 100;
+}
+
+reflectRange.oninput = (e) => {
+    maxReflections = parseInt(e.target.value);
+    reflectVal.innerText = maxReflections;
+    draw();
+};
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    if (img) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    } else {
+        // 画像がない時の案内
+        ctx.fillStyle = "#888";
+        ctx.textAlign = "center";
+        ctx.fillText("左上のボタンからスクショを選んでください", canvas.width/2, canvas.height/2);
+    }
+
+    const wallTop = canvas.height * MARGIN_TOP;
+    const wallBottom = canvas.height * (1 - MARGIN_BOTTOM);
+
+    // 反射計算
+    let currX = start.x;
+    let currY = start.y;
+    let dx = target.x - start.x;
+    let dy = target.y - start.y;
+    if (Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1) dy = -1;
+
+    ctx.strokeStyle = "rgba(255, 50, 50, 1.0)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([8, 4]); 
+    ctx.beginPath();
+    ctx.moveTo(currX, currY);
+
+    for (let i = 0; i < maxReflections; i++) {
+        let tX = dx > 0 ? (canvas.width - currX) / dx : (0 - currX) / dx;
+        let tY = dy > 0 ? (wallBottom - currY) / dy : (wallTop - currY) / dy;
+        let t = Math.min(tX, tY);
+
+        currX += dx * t;
+        currY += dy * t;
+        ctx.lineTo(currX, currY);
+
+        if (t === tX) dx = -dx;
+        else dy = -dy;
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 起点
+    ctx.beginPath();
+    ctx.arc(start.x, start.y, 20, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 0, 0, 0.4)";
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+}
+
+// 操作
+const getPos = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+};
+
+const down = (e) => {
+    const p = getPos(e);
+    if (Math.hypot(p.x - start.x, p.y - start.y) < 40) isDraggingStart = true;
+    else { isDraggingAngle = true; target.x = p.x; target.y = p.y; }
+    draw();
+};
+
+const move = (e) => {
+    if (!isDraggingStart && !isDraggingAngle) return;
+    const p = getPos(e);
+    if (isDraggingStart) { start.x = p.x; start.y = p.y; }
+    else { target.x = p.x; target.y = p.y; }
+    draw();
+    if (e.cancelable) e.preventDefault();
+};
+
+canvas.addEventListener("touchstart", down, {passive: false});
+window.addEventListener("touchmove", move, {passive: false});
+window.addEventListener("touchend", () => {isDraggingStart = isDraggingAngle = false;});
+canvas.addEventListener("mousedown", down);
+window.addEventListener("mousemove", move);
+window.addEventListener("mouseup", () => {isDraggingStart = isDraggingAngle = false;});
+
+// 初期画面
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+draw();
+</script>
+
+</body>
+</html>
